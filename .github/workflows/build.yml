@@ -17,9 +17,6 @@ jobs:
           java-version: '17'
           distribution: 'temurin'
 
-      - name: Setup Android SDK
-        uses: android-actions/setup-android@v3
-
       - name: Install Gradle & Generate Wrapper if missing
         run: |
           if [ ! -f ./gradlew ]; then
@@ -28,8 +25,10 @@ jobs:
           fi
           chmod +x ./gradlew
 
-      - name: Create local.properties
-        run: echo "sdk.dir=$ANDROID_HOME" > local.properties
+      - name: Ensure local.properties
+        run: |
+          SDK_DIR="${ANDROID_SDK_ROOT:-${ANDROID_HOME:-/usr/local/lib/android/sdk}}"
+          echo "sdk.dir=$SDK_DIR" > local.properties
 
       - name: Build Debug APK
         run: ./gradlew assembleDebug --no-daemon
