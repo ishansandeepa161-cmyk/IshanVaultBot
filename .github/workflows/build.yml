@@ -52,3 +52,13 @@ jobs:
         with:
           name: Ishan-Vault-APK
           path: app/build/outputs/apk/debug/app-debug.apk
+      - name: Build Debug APK
+        run: |
+          set -o pipefail
+          ./gradlew assembleDebug --no-daemon 2>&1 | tee build.log
+          EXIT_CODE=${PIPESTATUS[0]}
+          if [ $EXIT_CODE -ne 0 ]; then
+            echo "===== ERROR SUMMARY ====="
+            grep -E "(> Task .* FAILED|e: |FAILURE:|Caused by:|error:|Could not |A problem occurred)" build.log | tail -n 35
+          fi
+          exit $EXIT_CODE
