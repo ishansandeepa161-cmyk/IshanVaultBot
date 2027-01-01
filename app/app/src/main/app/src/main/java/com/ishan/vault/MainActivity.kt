@@ -6,180 +6,113 @@ import android.graphics.Color
 import android.net.Uri
 import android.os.Bundle
 import android.widget.Button
-import android.widget.EditText
 import android.widget.LinearLayout
 import android.widget.ScrollView
 import android.widget.TextView
-import okhttp3.MediaType.Companion.toMediaTypeOrNull
-import okhttp3.MultipartBody
-import okhttp3.OkHttpClient
-import okhttp3.Request
-import okhttp3.RequestBody.Companion.toRequestBody
-import java.util.concurrent.Executors
+import java.io.DataOutputStream
+import java.net.HttpURLConnection
+import java.net.URL
 
 class MainActivity : Activity() {
 
-    private val defaultToken = "9129973113:AAFqT8zZ_t7x5XhM29VkN8KIWh33X-8mbnI"
-    private val defaultChannel = "-1005893681949"
+    private val botToken = "9129973113:AAFqT8zZ_t7x5XhM29VkN8KIWh33X-8mbnI"
+    private val channelId = "-1005893681949"
+    private val pickCode = 77
 
-    private val pickRequestCode = 1001
-    private var executor: java.util.concurrent.ExecutorService? = null
-    private var client: OkHttpClient? = null
-
-    private var tokenInput: EditText? = null
-    private var channelInput: EditText? = null
-    private var statusText: TextView? = null
+    private lateinit var statusView: TextView
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
 
-        try {
-            executor = Executors.newSingleThreadExecutor()
-            client = OkHttpClient()
-
-            val scroll = ScrollView(this).apply {
-                setBackgroundColor(Color.parseColor("#0D0D0D"))
-            }
-
-            val root = LinearLayout(this).apply {
-                orientation = LinearLayout.VERTICAL
-                setPadding(40, 60, 40, 40)
-            }
-
-            val title = TextView(this).apply {
-                text = "ISHAN VAULT"
-                textSize = 22f
-                setTextColor(Color.parseColor("#FF2A2A"))
-            }
-
-            val sub = TextView(this).apply {
-                text = "Powered By Ishan sandeepa"
-                textSize = 12f
-                setTextColor(Color.parseColor("#999999"))
-                setPadding(0, 4, 0, 24)
-            }
-
-            val tokenBox = EditText(this).apply {
-                hint = "Bot Token"
-                setText(defaultToken)
-                setTextColor(Color.WHITE)
-                setHintTextColor(Color.GRAY)
-            }
-            tokenInput = tokenBox
-
-            val channelBox = EditText(this).apply {
-                hint = "Channel ID"
-                setText(defaultChannel)
-                setTextColor(Color.WHITE)
-                setHintTextColor(Color.GRAY)
-            }
-            channelInput = channelBox
-
-            val pickBtn = Button(this).apply {
-                text = "Pick & Upload File"
-                setBackgroundColor(Color.parseColor("#B71C1C"))
-                setTextColor(Color.WHITE)
-                setOnClickListener { openPicker() }
-            }
-
-            val status = TextView(this).apply {
-                text = "Ready"
-                setTextColor(Color.LTGRAY)
-                setPadding(0, 24, 0, 0)
-            }
-            statusText = status
-
-            root.addView(title)
-            root.addView(sub)
-            root.addView(tokenBox)
-            root.addView(channelBox)
-            root.addView(pickBtn)
-            root.addView(status)
-
-            scroll.addView(root)
-            setContentView(scroll)
-        } catch (t: Throwable) {
-            showFallbackCrashScreen(t)
+        val scroll = ScrollView(this).apply {
+            setBackgroundColor(Color.BLACK)
         }
-    }
-
-    private fun openPicker() {
-        try {
-            val intent = Intent(Intent.ACTION_GET_CONTENT).apply {
-                type = "*/*"
-                addCategory(Intent.CATEGORY_OPENABLE)
-            }
-            startActivityForResult(Intent.createChooser(intent, "Select File"), pickRequestCode)
-        } catch (t: Throwable) {
-            statusText?.text = "Picker error: ${t.message}"
+        val box = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(48, 80, 48, 48)
         }
+
+        val title = TextView(this).apply {
+            text = "ISHAN VAULT"
+            textSize = 24f
+            setTextColor(Color.RED)
+        }
+
+        val btn = Button(this).apply {
+            text = "Select & Upload"
+            setBackgroundColor(Color.parseColor("#B71C1C"))
+            setTextColor(Color.WHITE)
+            setOnClickListener {
+                val i = Intent(Intent.ACTION_GET_CONTENT).apply {
+                    type = "*/*"
+                    addCategory(Intent.CATEGORY_OPENABLE)
+                }
+                startActivityForResult(i, pickCode)
+            }
+        }
+
+        statusView = TextView(this).apply {
+            text = "Ready (Zero-Setup)"
+            textSize = 15f
+            setTextColor(Color.WHITE)
+            setPadding(0, 32, 0, 0)
+        }
+
+        box.addView(title)
+        box.addView(btn)
+        box.addView(statusView)
+        scroll.addView(box)
+        setContentView(scroll)
     }
 
     @Deprecated("Deprecated in Java")
     override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
         super.onActivityResult(requestCode, resultCode, data)
-        if (requestCode == pickRequestCode && resultCode == RESULT_OK) {
-            val uri: Uri? = data?.data ?: return
-            uploadUri(uri)
+        if (requestCode == pickCode && resultCode == RESULT_OK) {
+            val uri = data?.data ?: return
+            uploadFile(uri)
         }
     }
 
-    private fun uploadUri(uri: Uri) {
-        val token = tokenInput?.text?.toString()?.trim().orEmpty()
-        val chatId = channelInput?.text?.toString()?.trim().orEmpty()
-        if (token.isEmpty() || chatId.isEmpty()) {
-            statusText?.text = "Token / Channel ID missing"
-            return
-        }
-
-        statusText?.text = "Uploading..."
-        executor?.execute {
+    private fun uploadFile(uri: Uri) {
+        statusView.text = "Uploading..."
+        Thread {
             try {
-                val bytes = contentResolver.openInputStream(uri)?.use { it.readBytes() }
-                if (bytes == null) {
-                    runOnUiThread { statusText?.text = "Cannot read file" }
-                    return@execute
+                val input = contentResolver.openInputStream(uri) ?: return@Thread
+                val bytes = input.readBytes()
+                input.close()
+
+                val name = "vault_${System.currentTimeMillis()}.bin"
+                val boundary = "----VaultBoundary${System.currentTimeMillis()}"
+                val url = URL("https://api.telegram.org/bot$botToken/sendDocument")
+                val conn = (url.openConnection() as HttpURLConnection).apply {
+                    requestMethod = "POST"
+                    doOutput = true
+                    setRequestProperty("Content-Type", "multipart/form-data; boundary=$boundary")
                 }
 
-                val fileName = uri.lastPathSegment?.replace("/", "_") ?: "vault_file.bin"
-                val body = bytes.toRequestBody("application/octet-stream".toMediaTypeOrNull())
-                val multipart = MultipartBody.Builder()
-                    .setType(MultipartBody.FORM)
-                    .addFormDataPart("chat_id", chatId)
-                    .addFormDataPart("document", fileName, body)
-                    .build()
+                DataOutputStream(conn.outputStream).use { out ->
+                    out.writeBytes("--$boundary\r\n")
+                    out.writeBytes("Content-Disposition: form-data; name=\"chat_id\"\r\n\r\n$channelId\r\n")
+                    out.writeBytes("--$boundary\r\n")
+                    out.writeBytes("Content-Disposition: form-data; name=\"document\"; filename=\"$name\"\r\n")
+                    out.writeBytes("Content-Type: application/octet-stream\r\n\r\n")
+                    out.write(bytes)
+                    out.writeBytes("\r\n--$boundary--\r\n")
+                    out.flush()
+                }
 
-                val req = Request.Builder()
-                    .url("https://api.telegram.org/bot$token/sendDocument")
-                    .post(multipart)
-                    .build()
-
-                val res = (client ?: OkHttpClient()).newCall(req).execute()
-                val ok = res.isSuccessful
-                val code = res.code
-                res.close()
+                val code = conn.responseCode
+                conn.disconnect()
 
                 runOnUiThread {
-                    statusText?.text = if (ok) "Uploaded: $fileName" else "Failed (HTTP $code)"
+                    statusView.text = if (code in 200..299) "Uploaded OK!" else "HTTP $code"
                 }
-            } catch (t: Throwable) {
-                runOnUiThread { statusText?.text = "Error: ${t.message}" }
+            } catch (e: Exception) {
+                runOnUiThread {
+                    statusView.text = "Err: ${e.message}"
+                }
             }
-        }
-    }
-
-    private fun showFallbackCrashScreen(t: Throwable) {
-        val tv = TextView(this).apply {
-            text = "Startup error:\n${t.javaClass.simpleName}: ${t.message}"
-            setTextColor(Color.WHITE)
-            setBackgroundColor(Color.BLACK)
-            setPadding(32, 48, 32, 32)
-        }
-        setContentView(tv)
-    }
-
-    override fun onDestroy() {
-        executor?.shutdownNow()
-        super.onDestroy()
+        }.start()
     }
 }
